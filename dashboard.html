@@ -1,0 +1,496 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NEXORA AI - Student Dashboard</title>
+
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <style>
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #f4f6fb;
+            color: #222;
+        }
+
+        header {
+            background: #172554;
+            color: white;
+            padding: 20px 6%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        button {
+            background: #2563eb;
+            color: white;
+            border: none;
+            padding: 10px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            margin-top: 8px;
+        }
+
+        button:hover {
+            background: #1d4ed8;
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .logout {
+            background: #dc2626;
+        }
+
+        main {
+            padding: 30px 6%;
+        }
+
+        .welcome, .section, .lesson-panel {
+            background: white;
+            padding: 22px;
+            border-radius: 10px;
+            margin-bottom: 25px;
+            box-shadow: 0 2px 8px #00000010;
+        }
+
+        .courses {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 18px;
+        }
+
+        .course {
+            background: white;
+            padding: 18px;
+            border-radius: 9px;
+            border: 1px solid #ddd;
+        }
+
+        .course h3 {
+            color: #172554;
+        }
+
+        .message {
+            color: #555;
+        }
+
+        .lesson {
+            padding: 16px;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            margin: 12px 0;
+        }
+
+        .lesson-content {
+            line-height: 1.8;
+            white-space: pre-wrap;
+        }
+
+        .completed {
+            color: green;
+            font-weight: bold;
+        }
+
+        .progress-bar {
+            height: 12px;
+            background: #e5e7eb;
+            border-radius: 10px;
+            overflow: hidden;
+            margin: 12px 0;
+        }
+
+        .progress-fill {
+            height: 100%;
+            width: 0%;
+            background: #16a34a;
+        }
+
+        .back-button {
+            background: #475569;
+        }
+    </style>
+</head>
+
+<body>
+
+<header>
+    <h2>NEXORA AI</h2>
+    <button class="logout" id="logoutBtn">Logout</button>
+</header>
+
+<main>
+
+    <section class="welcome">
+        <h1 id="welcomeName">Welcome!</h1>
+        <p>Email: <span id="userEmail">Loading...</span></p>
+        <p id="status" class="message">Loading dashboard...</p>
+    </section>
+
+    <section class="section">
+        <h2>Available Courses</h2>
+        <div id="availableCourses" class="courses">
+            <p>Loading courses...</p>
+        </div>
+    </section>
+
+    <section class="section">
+        <h2>My Courses</h2>
+        <div id="myCourses" class="courses">
+            <p>Loading your courses...</p>
+        </div>
+    </section>
+
+    <section class="lesson-panel" id="lessonPanel" hidden>
+        <button class="back-button" id="backBtn">Back to Dashboard</button>
+
+        <h2 id="lessonCourseTitle">Course Lessons</h2>
+
+        <h3>Your Progress</h3>
+        <p id="progressText">0% completed</p>
+
+        <div class="progress-bar">
+            <div class="progress-fill" id="progressFill"></div>
+        </div>
+
+        <div id="lessonsList">
+            <p>Loading lessons...</p>
+        </div>
+    </section>
+
+</main>
+
+<script>
+    const SUPABASE_URL = "https://lndfhhiawrpevlghpjrb.supabase.co";
+
+    // Apni current Publishable Key yahan locally paste karo.
+    const SUPABASE_KEY = "sb_publishable_vubxqI4RVFNPE-lxhBmh4A_8li-6Gno";
+
+    const client = window.supabase.createClient(
+        SUPABASE_URL,
+        SUPABASE_KEY
+    );
+
+    let currentUser = null;
+
+    const availableCourses = document.getElementById("availableCourses");
+    const myCourses = document.getElementById("myCourses");
+    const statusText = document.getElementById("status");
+    const lessonPanel = document.getElementById("lessonPanel");
+    const lessonsList = document.getElementById("lessonsList");
+
+    function makeElement(tag, text, className = "") {
+        const element = document.createElement(tag);
+        element.textContent = text;
+
+        if (className) {
+            element.className = className;
+        }
+
+        return element;
+    }
+
+    async function loadDashboard() {
+        const { data, error } = await client.auth.getUser();
+
+        if (error || !data.user) {
+            window.location.href = "auth.html";
+            return;
+        }
+
+        currentUser = data.user;
+
+        document.getElementById("userEmail").textContent =
+            currentUser.email || "";
+
+        const { data: profile } = await client
+            .from("profiles")
+            .select("full_name")
+            .eq("id", currentUser.id)
+            .maybeSingle();
+
+        document.getElementById("welcomeName").textContent =
+            "Welcome, " +
+            (profile?.full_name || currentUser.email || "Student") + "!";
+
+        await loadCourses();
+    }
+
+    function createCourseCard(course, enrolled = false) {
+        const card = makeElement("div", "", "course");
+
+        card.appendChild(makeElement("h3", course.title));
+
+        card.appendChild(
+            makeElement(
+                "p",
+                course.description || "No description available."
+            )
+        );
+
+        if (enrolled) {
+            card.appendChild(makeElement("p", "Enrolled ✓", "completed"));
+
+            const startButton = makeElement("button", "Start Learning");
+
+            startButton.addEventListener("click", () => {
+                openCourse(course);
+            });
+
+            card.appendChild(startButton);
+
+        } else {
+            const enrollButton = makeElement("button", "Enroll");
+
+            enrollButton.addEventListener("click", () => {
+                enrollCourse(course.id, enrollButton);
+            });
+
+            card.appendChild(enrollButton);
+        }
+
+        return card;
+    }
+
+    async function loadCourses() {
+        statusText.textContent = "Loading your courses...";
+
+        const { data: courses, error: courseError } = await client
+            .from("courses")
+            .select("*")
+            .eq("published", true);
+
+        if (courseError) {
+            statusText.textContent = courseError.message;
+            return;
+        }
+
+        const { data: enrollments, error: enrollmentError } = await client
+            .from("enrollments")
+            .select("course_id")
+            .eq("student_id", currentUser.id);
+
+        if (enrollmentError) {
+            statusText.textContent = enrollmentError.message;
+            return;
+        }
+
+        const enrolledIds = (enrollments || []).map(item => item.course_id);
+
+        const available = (courses || []).filter(
+            course => !enrolledIds.includes(course.id)
+        );
+
+        const enrolledCourses = (courses || []).filter(
+            course => enrolledIds.includes(course.id)
+        );
+
+        availableCourses.replaceChildren();
+        myCourses.replaceChildren();
+
+        if (available.length === 0) {
+            availableCourses.appendChild(
+                makeElement("p", "No new courses available.")
+            );
+        } else {
+            available.forEach(course => {
+                availableCourses.appendChild(
+                    createCourseCard(course, false)
+                );
+            });
+        }
+
+        if (enrolledCourses.length === 0) {
+            myCourses.appendChild(
+                makeElement("p", "You have not enrolled in any course yet.")
+            );
+        } else {
+            enrolledCourses.forEach(course => {
+                myCourses.appendChild(
+                    createCourseCard(course, true)
+                );
+            });
+        }
+
+        statusText.textContent = "Dashboard loaded successfully!";
+    }
+
+    async function enrollCourse(courseId, button) {
+        button.disabled = true;
+        button.textContent = "Enrolling...";
+
+        const { error } = await client
+            .from("enrollments")
+            .insert({
+                student_id: currentUser.id,
+                course_id: courseId
+            });
+
+        if (error) {
+            alert("Enrollment failed: " + error.message);
+            button.disabled = false;
+            button.textContent = "Enroll";
+            return;
+        }
+
+        alert("Successfully enrolled!");
+        await loadCourses();
+    }
+
+    async function openCourse(course) {
+        lessonPanel.hidden = false;
+
+        document.getElementById("lessonCourseTitle").textContent =
+            course.title;
+
+        availableCourses.closest(".section").hidden = true;
+        myCourses.closest(".section").hidden = true;
+
+        lessonsList.replaceChildren(
+            makeElement("p", "Loading lessons...")
+        );
+
+        const { data: lessons, error } = await client
+            .from("lessons")
+            .select("*")
+            .eq("course_id", course.id)
+            .order("lesson_order", { ascending: true });
+
+        if (error) {
+            lessonsList.replaceChildren(
+                makeElement("p", "Lesson error: " + error.message)
+            );
+            return;
+        }
+
+        if (!lessons || lessons.length === 0) {
+            lessonsList.replaceChildren(
+                makeElement("p", "No lessons available for this course yet.")
+            );
+            updateProgress(0, 0);
+            return;
+        }
+
+        const { data: progress, error: progressError } = await client
+            .from("lesson_progress")
+            .select("lesson_id, completed")
+            .eq("student_id", currentUser.id);
+
+        if (progressError) {
+            lessonsList.replaceChildren(
+                makeElement("p", "Progress error: " + progressError.message)
+            );
+            return;
+        }
+
+        const completedIds = (progress || [])
+            .filter(item => item.completed)
+            .map(item => item.lesson_id);
+
+        lessonsList.replaceChildren();
+
+        lessons.forEach(lesson => {
+            const isCompleted = completedIds.includes(lesson.id);
+
+            const box = makeElement("div", "", "lesson");
+
+            box.appendChild(makeElement("h3", lesson.title));
+
+            box.appendChild(
+                makeElement("p", lesson.content, "lesson-content")
+            );
+
+            if (isCompleted) {
+                box.appendChild(
+                    makeElement("p", "Completed ✓", "completed")
+                );
+            } else {
+                const completeButton = makeElement(
+                    "button",
+                    "Mark as Complete"
+                );
+
+                completeButton.addEventListener("click", () => {
+                    completeLesson(lesson.id, completeButton, course);
+                });
+
+                box.appendChild(completeButton);
+            }
+
+            lessonsList.appendChild(box);
+        });
+
+        updateProgress(completedIds.length, lessons.length);
+    }
+
+    function updateProgress(completed, total) {
+        const percentage = total === 0
+            ? 0
+            : Math.round((completed / total) * 100);
+
+        document.getElementById("progressText").textContent =
+            completed + " of " + total + " lessons completed (" +
+            percentage + "%)";
+
+        document.getElementById("progressFill").style.width =
+            percentage + "%";
+    }
+
+    async function completeLesson(lessonId, button, course) {
+        button.disabled = true;
+        button.textContent = "Saving...";
+
+        const { error } = await client
+            .from("lesson_progress")
+            .upsert(
+                {
+                    student_id: currentUser.id,
+                    lesson_id: lessonId,
+                    completed: true,
+                    completed_at: new Date().toISOString()
+                },
+                {
+                    onConflict: "student_id,lesson_id"
+                }
+            );
+
+        if (error) {
+            alert("Could not save progress: " + error.message);
+            button.disabled = false;
+            button.textContent = "Mark as Complete";
+            return;
+        }
+
+        alert("Lesson completed successfully!");
+
+        await openCourse(course);
+    }
+
+    document.getElementById("backBtn").addEventListener("click", () => {
+        lessonPanel.hidden = true;
+        availableCourses.closest(".section").hidden = false;
+        myCourses.closest(".section").hidden = false;
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+        const { error } = await client.auth.signOut();
+
+        if (error) {
+            alert("Logout error: " + error.message);
+            return;
+        }
+
+        window.location.href = "auth.html";
+    });
+
+    loadDashboard();
+</script>
+
+</body>
+</html>
