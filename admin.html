@@ -1,0 +1,792 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NEXORA AI - Admin Dashboard</title>
+
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f3f4f6;
+            margin: 0;
+            padding: 30px;
+        }
+
+        .container {
+            max-width: 950px;
+            margin: auto;
+        }
+
+        .card {
+            background: white;
+            padding: 22px;
+            margin: 18px 0;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px #ddd;
+        }
+
+        input, textarea, select, button {
+            width: 100%;
+            padding: 12px;
+            margin: 8px 0;
+            box-sizing: border-box;
+            font-family: Arial, sans-serif;
+        }
+
+        textarea {
+            min-height: 110px;
+            resize: vertical;
+        }
+
+        button {
+            background: #2457d6;
+            color: white;
+            border: 0;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .delete {
+            background: #c62828;
+        }
+
+        .edit {
+            background: #16834a;
+        }
+
+        .cancel {
+            background: #666;
+        }
+
+        .lesson-item {
+            border: 1px solid #ddd;
+            padding: 15px;
+            border-radius: 8px;
+            margin: 12px 0;
+        }
+
+        #message {
+            font-weight: bold;
+        }
+
+        .section-title {
+            color: #172554;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>NEXORA AI Admin Dashboard</h1>
+
+    <p id="status">Checking admin access...</p>
+    <p id="message"></p>
+
+    <div id="adminPanel" hidden>
+
+        <!-- COURSE FORM -->
+
+        <div class="card">
+
+            <h2 id="formHeading">Add New Course</h2>
+
+            <input id="title" placeholder="Course title">
+
+            <textarea id="description"
+                placeholder="Course description"></textarea>
+
+            <button id="saveButton">Add Course</button>
+
+            <button id="cancelButton" class="cancel" hidden>
+                Cancel Edit
+            </button>
+
+        </div>
+
+        <!-- MANAGE COURSES -->
+
+        <div class="card">
+
+            <h2 class="section-title">Manage Courses</h2>
+
+            <div id="courses">Loading courses...</div>
+
+        </div>
+
+        <!-- LESSON FORM -->
+
+        <div class="card">
+
+            <h2 id="lessonHeading" class="section-title">
+                Add New Lesson
+            </h2>
+
+            <label>Select Course</label>
+
+            <select id="lessonCourse">
+                <option value="">Loading courses...</option>
+            </select>
+
+            <input
+                id="lessonTitle"
+                placeholder="Lesson title"
+            >
+
+            <textarea
+                id="lessonContent"
+                placeholder="Write lesson content here...">
+            </textarea>
+
+            <input
+                id="lessonOrder"
+                type="number"
+                min="1"
+                value="1"
+                placeholder="Lesson order"
+            >
+
+            <button id="lessonSaveButton">
+                Add Lesson
+            </button>
+
+            <button id="lessonCancelButton" class="cancel" hidden>
+                Cancel Lesson Edit
+            </button>
+
+        </div>
+
+        <!-- MANAGE LESSONS -->
+
+        <div class="card">
+
+            <h2 class="section-title">Manage Lessons</h2>
+
+            <label>Select Course to View Lessons</label>
+
+            <select id="viewLessonCourse">
+                <option value="">Select a course</option>
+            </select>
+
+            <div id="lessons">
+                Select a course to see its lessons.
+            </div>
+
+        </div>
+
+        <button id="logoutButton" class="delete">
+            Logout
+        </button>
+
+    </div>
+
+</div>
+
+<script>
+
+// SUPABASE SETTINGS
+
+const SUPABASE_URL =
+    "https://lndfhhiawrpevlghpjrb.supabase.co";
+
+// Apni current Publishable Key yahan locally paste karo.
+const SUPABASE_KEY = "sb_publishable_vubxqI4RVFNPE-lxhBmh4A_8li-6Gno";
+
+const client = supabase.createClient(
+    SUPABASE_URL,
+    SUPABASE_KEY
+);
+
+let editingCourseId = null;
+let editingLessonId = null;
+
+
+// HELPER
+
+function makeElement(tag, text, className = "") {
+    const element = document.createElement(tag);
+    element.textContent = text;
+
+    if (className) {
+        element.className = className;
+    }
+
+    return element;
+}
+
+
+// CHECK ADMIN
+
+async function checkAdmin() {
+
+    const { data: { user }, error } =
+        await client.auth.getUser();
+
+    if (error || !user) {
+        document.getElementById("status").textContent =
+            "Please login first.";
+        return;
+    }
+
+    const { data: profile, error: profileError } =
+        await client
+            .from("profiles")
+            .select("role")
+            .eq("id", user.id)
+            .single();
+
+    if (profileError || !profile || profile.role !== "admin") {
+        document.getElementById("status").textContent =
+            "Access denied. Admin only.";
+        return;
+    }
+
+    document.getElementById("status").textContent =
+        "Welcome, Admin!";
+
+    document.getElementById("adminPanel").hidden = false;
+
+    await loadCourses();
+    await loadCourseOptions();
+}
+
+
+// LOAD COURSES
+
+async function loadCourses() {
+
+    const { data, error } = await client
+        .from("courses")
+        .select("id, title, description, published")
+        .order("title");
+
+    const area = document.getElementById("courses");
+
+    area.replaceChildren();
+
+    if (error) {
+        area.textContent = "Error: " + error.message;
+        return;
+    }
+
+    if (!data || data.length === 0) {
+        area.textContent = "No courses found.";
+        return;
+    }
+
+    data.forEach(course => {
+
+        const item = makeElement("div", "", "card");
+
+        item.appendChild(makeElement("h3", course.title));
+        item.appendChild(makeElement("p", course.description || ""));
+
+        item.appendChild(
+            makeElement(
+                "p",
+                course.published ? "Published" : "Unpublished"
+            )
+        );
+
+        const editButton = makeElement("button", "Edit Course", "edit");
+
+        editButton.addEventListener("click", () => {
+            editCourse(course);
+        });
+
+        const deleteButton = makeElement(
+            "button",
+            "Delete Course",
+            "delete"
+        );
+
+        deleteButton.addEventListener("click", () => {
+            deleteCourse(course.id);
+        });
+
+        item.append(editButton, deleteButton);
+        area.appendChild(item);
+
+    });
+}
+
+
+// LOAD COURSE OPTIONS FOR LESSONS
+
+async function loadCourseOptions() {
+
+    const { data, error } = await client
+        .from("courses")
+        .select("id, title")
+        .order("title");
+
+    if (error) {
+        alert("Could not load courses: " + error.message);
+        return;
+    }
+
+    const lessonSelect = document.getElementById("lessonCourse");
+    const viewSelect = document.getElementById("viewLessonCourse");
+
+    lessonSelect.replaceChildren(
+        makeElement("option", "Select a course")
+    );
+
+    lessonSelect.options[0].value = "";
+
+    viewSelect.replaceChildren(
+        makeElement("option", "Select a course")
+    );
+
+    viewSelect.options[0].value = "";
+
+    (data || []).forEach(course => {
+
+        const option1 = makeElement("option", course.title);
+        option1.value = course.id;
+
+        const option2 = makeElement("option", course.title);
+        option2.value = course.id;
+
+        lessonSelect.appendChild(option1);
+        viewSelect.appendChild(option2);
+
+    });
+}
+
+
+// ADD COURSE
+
+async function addCourse() {
+
+    const title = document.getElementById("title").value.trim();
+
+    const description =
+        document.getElementById("description").value.trim();
+
+    if (!title) {
+        alert("Please enter course title.");
+        return;
+    }
+
+    const { error } = await client
+        .from("courses")
+        .insert({
+            title,
+            description,
+            published: true
+        });
+
+    if (error) {
+        alert("Error: " + error.message);
+        return;
+    }
+
+    alert("Course added successfully!");
+
+    clearCourseForm();
+
+    await loadCourses();
+    await loadCourseOptions();
+}
+
+
+// EDIT COURSE
+
+function editCourse(course) {
+
+    editingCourseId = course.id;
+
+    document.getElementById("title").value = course.title;
+    document.getElementById("description").value =
+        course.description || "";
+
+    document.getElementById("formHeading").textContent =
+        "Edit Course";
+
+    document.getElementById("saveButton").textContent =
+        "Update Course";
+
+    document.getElementById("cancelButton").hidden = false;
+
+    window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+
+// UPDATE COURSE
+
+async function updateCourse() {
+
+    const title = document.getElementById("title").value.trim();
+
+    const description =
+        document.getElementById("description").value.trim();
+
+    if (!title) {
+        alert("Please enter course title.");
+        return;
+    }
+
+    const { error } = await client
+        .from("courses")
+        .update({ title, description })
+        .eq("id", editingCourseId);
+
+    if (error) {
+        alert("Error: " + error.message);
+        return;
+    }
+
+    alert("Course updated successfully!");
+
+    clearCourseForm();
+
+    await loadCourses();
+    await loadCourseOptions();
+}
+
+
+// DELETE COURSE
+
+async function deleteCourse(id) {
+
+    if (!confirm("Are you sure you want to delete this course?")) {
+        return;
+    }
+
+    const { error } = await client
+        .from("courses")
+        .delete()
+        .eq("id", id);
+
+    if (error) {
+        alert("Error: " + error.message);
+        return;
+    }
+
+    alert("Course deleted successfully!");
+
+    clearCourseForm();
+    clearLessonForm();
+
+    await loadCourses();
+    await loadCourseOptions();
+
+    document.getElementById("lessons").textContent =
+        "Select a course to see its lessons.";
+}
+
+
+// CLEAR COURSE FORM
+
+function clearCourseForm() {
+
+    document.getElementById("title").value = "";
+    document.getElementById("description").value = "";
+
+    editingCourseId = null;
+
+    document.getElementById("formHeading").textContent =
+        "Add New Course";
+
+    document.getElementById("saveButton").textContent =
+        "Add Course";
+
+    document.getElementById("cancelButton").hidden = true;
+}
+
+
+// ADD OR UPDATE LESSON
+
+async function saveLesson() {
+
+    const courseId = document.getElementById("lessonCourse").value;
+
+    const title = document.getElementById("lessonTitle").value.trim();
+
+    const content =
+        document.getElementById("lessonContent").value.trim();
+
+    const order = Number(
+        document.getElementById("lessonOrder").value
+    );
+
+    if (!courseId || !title || !content || !Number.isInteger(order) || order < 1) {
+        alert("Please select a course and enter a valid title, content and lesson order.");
+        return;
+    }
+
+    const button = document.getElementById("lessonSaveButton");
+    button.disabled = true;
+
+    let result;
+
+    if (editingLessonId === null) {
+
+        result = await client
+            .from("lessons")
+            .insert({
+                course_id: courseId,
+                title,
+                content,
+                lesson_order: order
+            });
+
+    } else {
+
+        result = await client
+            .from("lessons")
+            .update({
+                course_id: courseId,
+                title,
+                content,
+                lesson_order: order
+            })
+            .eq("id", editingLessonId);
+
+    }
+
+    button.disabled = false;
+
+    if (result.error) {
+        alert("Lesson error: " + result.error.message);
+        return;
+    }
+
+    alert(
+        editingLessonId === null
+            ? "Lesson added successfully!"
+            : "Lesson updated successfully!"
+    );
+
+    clearLessonForm();
+
+    document.getElementById("viewLessonCourse").value = courseId;
+
+    await loadLessons(courseId);
+}
+
+
+// LOAD LESSONS
+
+async function loadLessons(courseId) {
+
+    const area = document.getElementById("lessons");
+
+    area.replaceChildren(makeElement("p", "Loading lessons..."));
+
+    const { data, error } = await client
+        .from("lessons")
+        .select("*")
+        .eq("course_id", courseId)
+        .order("lesson_order", { ascending: true });
+
+    area.replaceChildren();
+
+    if (error) {
+        area.textContent = "Error: " + error.message;
+        return;
+    }
+
+    if (!data || data.length === 0) {
+        area.textContent = "No lessons found for this course.";
+        return;
+    }
+
+    data.forEach(lesson => {
+
+        const item = makeElement("div", "", "lesson-item");
+
+        item.appendChild(
+            makeElement("h3", lesson.lesson_order + ". " + lesson.title)
+        );
+
+        item.appendChild(
+            makeElement("p", lesson.content)
+        );
+
+        const editButton = makeElement(
+            "button",
+            "Edit Lesson",
+            "edit"
+        );
+
+        editButton.addEventListener("click", () => {
+            editLesson(lesson);
+        });
+
+        const deleteButton = makeElement(
+            "button",
+            "Delete Lesson",
+            "delete"
+        );
+
+        deleteButton.addEventListener("click", () => {
+            deleteLesson(lesson.id, courseId);
+        });
+
+        item.append(editButton, deleteButton);
+        area.appendChild(item);
+
+    });
+}
+
+
+// EDIT LESSON
+
+function editLesson(lesson) {
+
+    editingLessonId = lesson.id;
+
+    document.getElementById("lessonCourse").value =
+        lesson.course_id;
+
+    document.getElementById("lessonTitle").value =
+        lesson.title;
+
+    document.getElementById("lessonContent").value =
+        lesson.content;
+
+    document.getElementById("lessonOrder").value =
+        lesson.lesson_order;
+
+    document.getElementById("lessonHeading").textContent =
+        "Edit Lesson";
+
+    document.getElementById("lessonSaveButton").textContent =
+        "Update Lesson";
+
+    document.getElementById("lessonCancelButton").hidden = false;
+
+    document.getElementById("lessonHeading").scrollIntoView({
+        behavior: "smooth"
+    });
+}
+
+
+// DELETE LESSON
+
+async function deleteLesson(id, courseId) {
+
+    if (!confirm("Are you sure you want to delete this lesson?")) {
+        return;
+    }
+
+    const { error } = await client
+        .from("lessons")
+        .delete()
+        .eq("id", id);
+
+    if (error) {
+        alert("Delete error: " + error.message);
+        return;
+    }
+
+    alert("Lesson deleted successfully!");
+
+    await loadLessons(courseId);
+}
+
+
+// CLEAR LESSON FORM
+
+function clearLessonForm() {
+
+    editingLessonId = null;
+
+    document.getElementById("lessonCourse").value = "";
+    document.getElementById("lessonTitle").value = "";
+    document.getElementById("lessonContent").value = "";
+    document.getElementById("lessonOrder").value = 1;
+
+    document.getElementById("lessonHeading").textContent =
+        "Add New Lesson";
+
+    document.getElementById("lessonSaveButton").textContent =
+        "Add Lesson";
+
+    document.getElementById("lessonCancelButton").hidden = true;
+}
+
+
+// EVENT LISTENERS
+
+document.getElementById("saveButton").addEventListener("click", () => {
+
+    if (editingCourseId === null) {
+        addCourse();
+    } else {
+        updateCourse();
+    }
+
+});
+
+document.getElementById("cancelButton").addEventListener("click", () => {
+    clearCourseForm();
+});
+
+document.getElementById("lessonSaveButton").addEventListener(
+    "click",
+    saveLesson
+);
+
+document.getElementById("lessonCancelButton").addEventListener(
+    "click",
+    clearLessonForm
+);
+
+document.getElementById("viewLessonCourse").addEventListener(
+    "change",
+    event => {
+
+        const courseId = event.target.value;
+
+        if (courseId) {
+            loadLessons(courseId);
+        } else {
+            document.getElementById("lessons").textContent =
+                "Select a course to see its lessons.";
+        }
+
+    }
+);
+
+
+// LOGOUT
+
+async function logout() {
+
+    const { error } = await client.auth.signOut();
+
+    if (error) {
+        alert("Logout error: " + error.message);
+        return;
+    }
+
+    window.location.href = "auth.html";
+}
+
+document.getElementById("logoutButton").addEventListener(
+    "click",
+    logout
+);
+
+
+// START
+
+checkAdmin();
+
+</script>
+
+</body>
+</html>
